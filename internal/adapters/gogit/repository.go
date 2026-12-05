@@ -140,6 +140,59 @@ func (r *Repository) CommitsSince(_ context.Context, sinceHash string) ([]domain
 	return commits, nil
 }
 
+// AncestryHashes returns the commit hashes in the `oldHash..endRef` range —
+// commits reachable from endRef but not from oldHash. Order is unspecified.
+// Used by the release planner to filter the fetched commit set by git
+// ancestry rather than by position in a date-ordered log.
+func (r *Repository) AncestryHashes(_ context.Context, oldHash, endRef string) ([]string, error) {
+	var endHash plumbing.Hash
+	if endRef == "" || endRef == "HEAD" {
+		head, err := r.repo.Head()
+		if err != nil {
+			return nil, fmt.Errorf("getting HEAD: %w", err)
+		}
+		endHash = head.Hash()
+	} else {
+		resolved, err := r.repo.ResolveRevision(plumbing.Revision(endRef))
+		if err != nil {
+			return nil, fmt.Errorf("resolving %s: %w", endRef, err)
+		}
+		endHash = *resolved
+	}
+
+	// Build the "exclude" set: every commit reachable from oldHash.
+	exclude := make(map[plumbing.Hash]struct{})
+	if oldHash != "" {
+		oldH := plumbing.NewHash(oldHash)
+		iter, err := r.repo.Log(&git.LogOptions{From: oldH})
+		if err != nil {
+			return nil, fmt.Errorf("walking old ancestry: %w", err)
+		}
+		if err := iter.ForEach(func(c *object.Commit) error {
+			exclude[c.Hash] = struct{}{}
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("iterating old ancestry: %w", err)
+		}
+	}
+
+	// Walk from endHash; keep every hash not in exclude.
+	iter, err := r.repo.Log(&git.LogOptions{From: endHash})
+	if err != nil {
+		return nil, fmt.Errorf("walking end ancestry: %w", err)
+	}
+	var hashes []string
+	if err := iter.ForEach(func(c *object.Commit) error {
+		if _, skip := exclude[c.Hash]; !skip {
+			hashes = append(hashes, c.Hash.String())
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("iterating end ancestry: %w", err)
+	}
+	return hashes, nil
+}
+
 // FilesChangedInCommit returns the list of files changed by a commit.
 func (r *Repository) FilesChangedInCommit(_ context.Context, hash string) ([]string, error) {
 	commitObj, err := r.repo.CommitObject(plumbing.NewHash(hash))
