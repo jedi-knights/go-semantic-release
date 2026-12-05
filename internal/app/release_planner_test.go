@@ -61,7 +61,10 @@ func TestReleasePlanner_Plan_RepoMode(t *testing.T) {
 	latestTag := &domain.Tag{Name: "v1.0.0", Version: domain.NewVersion(1, 0, 0), Hash: "abc123"}
 	mockTag.EXPECT().FindLatestTag(tags, "").Return(latestTag, nil)
 
-	commits := []domain.Commit{{Type: "feat", Description: "add feature"}}
+	commits := []domain.Commit{{Hash: "c1", Type: "feat", Description: "add feature"}}
+	// commitsAfterTag calls AncestryHashes to filter by git ancestry; mock
+	// returns the hash of the lone test commit so it passes through the filter.
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "abc123", "HEAD").Return([]string{"c1"}, nil)
 	mockVersion.EXPECT().Calculate(
 		domain.NewVersion(1, 0, 0), commits, gomock.Nil(), gomock.Any(), 0,
 	).Return(domain.NewVersion(1, 1, 0), domain.ReleaseMinor, nil)
@@ -109,7 +112,8 @@ func TestReleasePlanner_Plan_RepoMode_WithTagPrefix(t *testing.T) {
 	// "sun-neovim/"), not "" (which would miss the existing tag entirely).
 	mockTag.EXPECT().FindLatestTag(tags, "sun-neovim").Return(latestTag, nil)
 
-	commits := []domain.Commit{{Type: "fix", Description: "fix crash"}}
+	commits := []domain.Commit{{Hash: "c1", Type: "fix", Description: "fix crash"}}
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "abc123", "HEAD").Return([]string{"c1"}, nil)
 	mockVersion.EXPECT().Calculate(
 		domain.NewVersion(0, 1, 0), commits, gomock.Nil(), gomock.Any(), 0,
 	).Return(domain.NewVersion(0, 1, 1), domain.ReleasePatch, nil)
@@ -233,6 +237,12 @@ func TestReleasePlanner_Plan_IndependentMode_DoesNotReanalyzeReleasedCommits(t *
 	apiTag := &domain.Tag{Name: "api/v1.0.0", Version: domain.NewVersion(1, 0, 0), Hash: "tag-sha"}
 	mockTag.EXPECT().FindLatestTag(tags, "api").Return(apiTag, nil)
 
+	// commitsAfterTag calls git rev-list tag-sha..HEAD and filters by that
+	// ancestry set. Only newCommit is a descendant of tag-sha; oldFeat is
+	// older than the tag (already released); tagCommit IS the tag. So
+	// AncestryHashes returns just "new-sha", and the filter drops oldFeat.
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "tag-sha", "HEAD").Return([]string{"new-sha"}, nil)
+
 	projects := []domain.Project{{Name: "api", Path: "services/api"}}
 
 	// The impact analyzer sees all three commits but only oldFeat touches services/api.
@@ -242,9 +252,9 @@ func TestReleasePlanner_Plan_IndependentMode_DoesNotReanalyzeReleasedCommits(t *
 	}
 	mockImpact.EXPECT().Analyze(projects, commits).Return(impactMap)
 
-	// After commitsAfterHash filters oldFeat (at index 2, which is >= cutoff index 1
-	// for tag-sha), the version calculator must receive an empty commit slice.
-	// An empty slice means no releasable changes → no bump.
+	// After commitsAfterTag filters oldFeat out (it is not in the ancestry
+	// set for tag-sha..HEAD), the version calculator must receive an empty
+	// commit slice. An empty slice means no releasable changes → no bump.
 	mockVersion.EXPECT().Calculate(
 		domain.NewVersion(1, 0, 0), []domain.Commit{}, gomock.Nil(), gomock.Any(), 0,
 	).Return(domain.NewVersion(1, 0, 0), domain.ReleaseNone, nil)
@@ -325,6 +335,7 @@ func TestReleasePlanner_Plan_Prerelease_CounterStartsAtZero(t *testing.T) {
 
 	policy := &domain.BranchPolicy{Name: "rc", Prerelease: true, Channel: "rc"}
 	commits := []domain.Commit{{Hash: "c1", Type: "feat", Description: "new feature"}}
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "abc123", "HEAD").Return([]string{"c1"}, nil)
 
 	// feat on v1.0.0 → base v1.1.0; no rc tags for v1.1.0 → counter=0.
 	mockVersion.EXPECT().Calculate(
@@ -384,6 +395,7 @@ func TestReleasePlanner_Plan_Prerelease_CounterIncrementsWithExistingTags(t *tes
 
 	policy := &domain.BranchPolicy{Name: "rc", Prerelease: true, Channel: "rc"}
 	commits := []domain.Commit{{Hash: "c1", Type: "feat", Description: "another fix"}}
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "abc", "HEAD").Return([]string{"c1"}, nil)
 
 	// feat on v1.0.0 → base v1.1.0; 2 existing rc tags → counter=2.
 	mockVersion.EXPECT().Calculate(
@@ -438,6 +450,7 @@ func TestReleasePlanner_Plan_Prerelease_CounterResetsOnBaseVersionChange(t *test
 
 	policy := &domain.BranchPolicy{Name: "rc", Prerelease: true, Channel: "rc"}
 	commits := []domain.Commit{{Hash: "c1", Type: "feat", IsBreakingChange: true, Description: "breaking change"}}
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "abc", "HEAD").Return([]string{"c1"}, nil)
 
 	// breaking change on v1.0.0 → base v2.0.0; no rc tags for v2.0.0 → counter=0.
 	mockVersion.EXPECT().Calculate(
@@ -491,6 +504,7 @@ func TestReleasePlanner_Plan_Prerelease_MaintenanceBranchSkipsCounter(t *testing
 		Type:       domain.BranchTypeMaintenance,
 	}
 	commits := []domain.Commit{{Hash: "c1", Type: "fix", Description: "patch fix"}}
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "abc", "HEAD").Return([]string{"c1"}, nil)
 
 	// Counter must be 0 — no lookup performed.
 	mockVersion.EXPECT().Calculate(
@@ -573,5 +587,83 @@ func TestReleasePlanner_Plan_IndependentMode_FindLatestTagError(t *testing.T) {
 	_, err := planner.Plan(context.Background(), projects, commits, domain.ReleaseModeIndependent, nil, false)
 	if err == nil {
 		t.Fatal("expected error from FindLatestTag in independent mode, got nil")
+	}
+}
+
+// TestReleasePlanner_Plan_FiltersByAncestryNotPosition is the regression test
+// for issue #36. It reproduces the scenario where a `perf:` commit was
+// AUTHORED before the preceding `chore(release): vX.Y.Z` commit (so git log's
+// default date ordering places it LATER in the newest-first slice than the
+// tag commit) but is nonetheless a descendant of that tag (merged into main
+// after the release was cut). The old position-based filter dropped such
+// commits silently; the new ancestry filter catches them.
+//
+// Setup mirrors what happens in real repos when a semantic-release pipeline
+// cuts a tag "now" in response to one PR merging, while another PR with an
+// older author-date commit is still open. Its merge later makes that older
+// commit a descendant of the just-created tag — releasable but previously
+// filtered out.
+func TestReleasePlanner_Plan_FiltersByAncestryNotPosition(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	mockGit := mocks.NewMockGitRepository(ctrl)
+	mockTag := mocks.NewMockTagService(ctrl)
+	mockVersion := mocks.NewMockVersionCalculator(ctrl)
+	mockImpact := mocks.NewMockProjectImpactAnalyzer(ctrl)
+	mockLogger := mocks.NewMockLogger(ctrl)
+	mockLogger.EXPECT().Warn(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	mockLogger.EXPECT().Info(gomock.Any(), gomock.Any()).AnyTimes()
+
+	// Simulate the exact git log ordering that triggered #36: the branch
+	// commit (older author date) sorts BELOW the chore(release) tag commit
+	// even though it's a descendant of it. A position-based filter with
+	// tagCommit's position as cutoff would drop branchCommit; the new
+	// ancestry filter must keep it.
+	mergeCommit := domain.Commit{Hash: "merge-sha", Type: "", Description: "Merge pull request #91"}
+	tagCommit := domain.Commit{Hash: "tag-sha", Type: "chore", Description: "release: v0.39.2"}
+	branchCommit := domain.Commit{Hash: "branch-sha", Type: "perf", Scope: "broker", Description: "skip time.Now on non-idempotent Publish"}
+	// Newest-first by date — git log default. Branch commit sorts AFTER
+	// (older than) the tag commit because its author date predates the
+	// tag's commit date.
+	commits := []domain.Commit{mergeCommit, tagCommit, branchCommit}
+
+	tags := []domain.Tag{{Name: "v0.39.2", Hash: "tag-sha"}}
+	mockGit.EXPECT().ListTags(gomock.Any()).Return(tags, nil)
+	mockGit.EXPECT().CurrentBranch(gomock.Any()).Return("main", nil)
+
+	latestTag := &domain.Tag{Name: "v0.39.2", Version: domain.NewVersion(0, 39, 2), Hash: "tag-sha"}
+	mockTag.EXPECT().FindLatestTag(tags, "").Return(latestTag, nil)
+
+	// git rev-list tag-sha..HEAD — ancestry-correct. Returns both the merge
+	// commit AND the branch commit, since both are descendants of tag-sha.
+	// The tag commit itself is excluded (that's the `..HEAD` semantics).
+	mockGit.EXPECT().AncestryHashes(gomock.Any(), "tag-sha", "HEAD").
+		Return([]string{"merge-sha", "branch-sha"}, nil)
+
+	// After filtering, the planner should pass BOTH descendant commits to
+	// the version calculator. The perf commit is releasable (patch bump);
+	// the merge commit has no conventional type (ReleaseNone). The highest
+	// aggregate is ReleasePatch — the exact lift the old filter dropped.
+	expectedAfterFilter := []domain.Commit{mergeCommit, branchCommit}
+	mockVersion.EXPECT().Calculate(
+		domain.NewVersion(0, 39, 2), expectedAfterFilter, gomock.Nil(), gomock.Any(), 0,
+	).Return(domain.NewVersion(0, 39, 3), domain.ReleasePatch, nil)
+
+	planner := app.NewReleasePlanner(mockGit, mockTag, mockVersion, mockImpact, mockLogger, domain.DefaultCommitTypeMapping())
+
+	projects := []domain.Project{{Name: "", Path: "."}}
+	plan, err := planner.Plan(context.Background(), projects, commits, domain.ReleaseModeRepo, nil, false)
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+
+	if !plan.HasReleasableProjects() {
+		t.Fatal("expected releasable project — the perf commit is a descendant of the tag but older by author date; position-based filter would have dropped it")
+	}
+	if !plan.Projects[0].NextVersion.Equal(domain.NewVersion(0, 39, 3)) {
+		t.Errorf("next version = %v, want 0.39.3", plan.Projects[0].NextVersion)
+	}
+	if got := len(plan.Projects[0].Commits); got != 2 {
+		t.Errorf("commits after filter = %d, want 2 (merge + perf) — both are descendants of tag-sha", got)
 	}
 }

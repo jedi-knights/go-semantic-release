@@ -44,6 +44,35 @@ func (m *MockGitRepository) EXPECT() *MockGitRepositoryMockRecorder {
 	return m.recorder
 }
 
+// AncestryHashes mocks base method.
+func (m *MockGitRepository) AncestryHashes(ctx context.Context, oldHash, endRef string) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AncestryHashes", ctx, oldHash, endRef)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AncestryHashes indicates an expected call of AncestryHashes.
+func (mr *MockGitRepositoryMockRecorder) AncestryHashes(ctx, oldHash, endRef any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AncestryHashes", reflect.TypeOf((*MockGitRepository)(nil).AncestryHashes), ctx, oldHash, endRef)
+}
+
+// Commit mocks base method.
+func (m *MockGitRepository) Commit(ctx context.Context, message string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Commit", ctx, message)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Commit indicates an expected call of Commit.
+func (mr *MockGitRepositoryMockRecorder) Commit(ctx, message any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Commit", reflect.TypeOf((*MockGitRepository)(nil).Commit), ctx, message)
+}
+
 // CommitsSince mocks base method.
 func (m *MockGitRepository) CommitsSince(ctx context.Context, sinceHash string) ([]domain.Commit, error) {
 	m.ctrl.T.Helper()
@@ -133,6 +162,20 @@ func (mr *MockGitRepositoryMockRecorder) ListTags(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTags", reflect.TypeOf((*MockGitRepository)(nil).ListTags), ctx)
 }
 
+// Push mocks base method.
+func (m *MockGitRepository) Push(ctx context.Context) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Push", ctx)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Push indicates an expected call of Push.
+func (mr *MockGitRepositoryMockRecorder) Push(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Push", reflect.TypeOf((*MockGitRepository)(nil).Push), ctx)
+}
+
 // PushTag mocks base method.
 func (m *MockGitRepository) PushTag(ctx context.Context, name string) error {
 	m.ctrl.T.Helper()
@@ -174,34 +217,6 @@ func (m *MockGitRepository) Stage(ctx context.Context, files []string) error {
 func (mr *MockGitRepositoryMockRecorder) Stage(ctx, files any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stage", reflect.TypeOf((*MockGitRepository)(nil).Stage), ctx, files)
-}
-
-// Commit mocks base method.
-func (m *MockGitRepository) Commit(ctx context.Context, message string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Commit", ctx, message)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// Commit indicates an expected call of Commit.
-func (mr *MockGitRepositoryMockRecorder) Commit(ctx, message any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Commit", reflect.TypeOf((*MockGitRepository)(nil).Commit), ctx, message)
-}
-
-// Push mocks base method.
-func (m *MockGitRepository) Push(ctx context.Context) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Push", ctx)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// Push indicates an expected call of Push.
-func (mr *MockGitRepositoryMockRecorder) Push(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Push", reflect.TypeOf((*MockGitRepository)(nil).Push), ctx)
 }
 
 // MockCommitParser is a mock of CommitParser interface.

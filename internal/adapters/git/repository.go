@@ -106,6 +106,37 @@ func (r *Repository) CommitsSince(ctx context.Context, sinceHash string) ([]doma
 	return parseCommitLog(output)
 }
 
+// AncestryHashes returns the commit hashes in the `oldHash..endRef` range —
+// commits reachable from endRef but not from oldHash. Order is unspecified.
+// Used by the release planner to filter the fetched commit set by git
+// ancestry rather than by position in a date-ordered log.
+func (r *Repository) AncestryHashes(ctx context.Context, oldHash, endRef string) ([]string, error) {
+	if endRef == "" {
+		endRef = "HEAD"
+	}
+	var revRange string
+	if oldHash == "" {
+		revRange = endRef
+	} else {
+		revRange = oldHash + ".." + endRef
+	}
+	output, err := r.run(ctx, "rev-list", revRange)
+	if err != nil {
+		return nil, err
+	}
+	if output == "" {
+		return nil, nil
+	}
+	lines := strings.Split(output, "\n")
+	hashes := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			hashes = append(hashes, line)
+		}
+	}
+	return hashes, nil
+}
+
 func parseCommitLog(output string) ([]domain.Commit, error) {
 	entries := strings.Split(output, "\x00")
 	commits := make([]domain.Commit, 0, len(entries))

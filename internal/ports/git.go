@@ -18,6 +18,18 @@ type GitRepository interface {
 	// If sinceHash is empty, returns all commits on the current branch.
 	CommitsSince(ctx context.Context, sinceHash string) ([]domain.Commit, error)
 
+	// AncestryHashes returns the commit hashes reachable from endRef but not
+	// from oldHash — i.e. the `oldHash..endRef` range in git log semantics.
+	// Order is unspecified. If oldHash is empty, returns all commit hashes
+	// reachable from endRef. endRef may be "HEAD" or any revision.
+	//
+	// Used by the release planner to filter commits by git ancestry rather
+	// than by position in a date-ordered log. The position-based filter
+	// silently drops branch commits authored before the preceding
+	// chore(release) commit even when they are descendants of that tag
+	// (see https://github.com/jedi-knights/go-semantic-release/issues/36).
+	AncestryHashes(ctx context.Context, oldHash, endRef string) ([]string, error)
+
 	// FilesChangedInCommit returns the list of files changed by a commit.
 	FilesChangedInCommit(ctx context.Context, hash string) ([]string, error)
 

@@ -75,12 +75,13 @@ func (p *ReleasePlanner) Plan(
 	}
 
 	if releaseMode == domain.ReleaseModeIndependent {
-		return p.planIndependent(projects, commits, tags, policy, plan)
+		return p.planIndependent(ctx, projects, commits, tags, policy, plan)
 	}
-	return p.planRepo(projects, commits, tags, policy, plan)
+	return p.planRepo(ctx, projects, commits, tags, policy, plan)
 }
 
 func (p *ReleasePlanner) planRepo(
+	ctx context.Context,
 	projects []domain.Project,
 	commits []domain.Commit,
 	tags []domain.Tag,
@@ -105,7 +106,7 @@ func (p *ReleasePlanner) planRepo(
 		currentVersion = latestTag.Version
 		// Trim commits to only those newer than the last release tag so that
 		// commits already counted in a prior release are not re-analyzed.
-		commits = commitsAfterHash(commits, buildCommitIndex(commits), latestTag.Hash)
+		commits = p.commitsAfterTag(ctx, commits, latestTag.Hash)
 	}
 
 	counter := 0
@@ -138,16 +139,13 @@ func (p *ReleasePlanner) planRepo(
 }
 
 func (p *ReleasePlanner) planIndependent(
+	ctx context.Context,
 	projects []domain.Project,
 	commits []domain.Commit,
 	tags []domain.Tag,
 	policy *domain.BranchPolicy,
 	plan *domain.ReleasePlan,
 ) (*domain.ReleasePlan, error) {
-	// Build a position index once for all per-project filtering below.
-	// commits is ordered newest-first (git log default), so lower index = newer.
-	commitIndex := buildCommitIndex(commits)
-
 	impactMap := p.impactAnalyzer.Analyze(projects, commits)
 
 	plan.Projects = make([]domain.ProjectReleasePlan, 0, len(projects))
@@ -164,7 +162,7 @@ func (p *ReleasePlanner) planIndependent(
 			currentVersion = latestTag.Version
 			// Trim to only commits newer than the last release tag so that
 			// commits already counted in a prior release are not re-analyzed.
-			projectCommits = commitsAfterHash(projectCommits, commitIndex, latestTag.Hash)
+			projectCommits = p.commitsAfterTag(ctx, projectCommits, latestTag.Hash)
 		}
 
 		counter := 0
@@ -231,37 +229,34 @@ func buildReason(rt domain.ReleaseType, commitCount int) string {
 	return fmt.Sprintf("%d commit(s) require %s bump", commitCount, rt)
 }
 
-// buildCommitIndex constructs a position map for a newest-first commit slice.
-// Lower index means more recent; this is the natural order from git log.
-func buildCommitIndex(commits []domain.Commit) map[string]int {
-	idx := make(map[string]int, len(commits))
-	for i := range commits {
-		idx[commits[i].Hash] = i
-	}
-	return idx
-}
-
-// commitsAfterHash returns the subset of commits that are newer than the commit
-// identified by sinceHash, as determined by position in the globally-ordered
-// newest-first index. Commits at a lower index than sinceHash's position are
-// newer; commits at the same or higher index were already included in the
-// release that created sinceHash.
+// commitsAfterTag filters commits to those reachable from HEAD but not from
+// sinceHash — i.e. descendants of sinceHash. Uses git ancestry (rev-list)
+// rather than position in the date-ordered log slice. The previous
+// position-based filter silently dropped branch commits authored before the
+// preceding chore(release) commit even when they were descendants of that
+// tag — see https://github.com/jedi-knights/go-semantic-release/issues/36.
 //
-// If sinceHash is empty or not present in the index (first release or the tag
-// commit is outside the fetched window), all commits are returned unchanged so
-// the first-release path is handled correctly.
-func commitsAfterHash(commits []domain.Commit, index map[string]int, sinceHash string) []domain.Commit {
+// If sinceHash is empty, every commit is returned (first-release path). If
+// the git call fails, every commit is returned with a warning; false
+// positives (re-releasing a commit) are strictly less bad than false
+// negatives (dropping a releasable commit).
+func (p *ReleasePlanner) commitsAfterTag(ctx context.Context, commits []domain.Commit, sinceHash string) []domain.Commit {
 	if sinceHash == "" {
 		return commits
 	}
-	cutoff, ok := index[sinceHash]
-	if !ok {
-		// Tag commit not in the fetched window — treat every commit as new.
+	hashes, err := p.git.AncestryHashes(ctx, sinceHash, "HEAD")
+	if err != nil {
+		p.logger.Warn("ancestry filter failed; treating every commit as new",
+			"error", err, "sinceHash", sinceHash)
 		return commits
 	}
-	result := make([]domain.Commit, 0, cutoff)
+	set := make(map[string]struct{}, len(hashes))
+	for _, h := range hashes {
+		set[h] = struct{}{}
+	}
+	result := make([]domain.Commit, 0, len(set))
 	for i := range commits {
-		if pos, exists := index[commits[i].Hash]; exists && pos < cutoff {
+		if _, ok := set[commits[i].Hash]; ok {
 			result = append(result, commits[i])
 		}
 	}
