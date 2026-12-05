@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.4 (2026-12-05)
+
+### Bug Fixes
+
+- **planner:** filter commits by git ancestry, not date-ordered position (128f9c8)
+
 ## 0.11.3 (2026-09-21)
 
 ### Bug Fixes
